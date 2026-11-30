@@ -1,5 +1,14 @@
-# Executable
+# Build files
 /download
-
-# Object files
 *.o
+
+# Downloaded test files
+/file.txt
+/test.bin
+/empty.txt
+/hello world.txt
+/report.txt
+
+# IDE configurations
+.vscode/
+.idea/
