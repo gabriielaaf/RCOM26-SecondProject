@@ -57,7 +57,7 @@ int main(int argc, char *argv[]) {
     }
 
     // Authenticate
-    if (ftpLogin(controlSocket, url.user, url.password) != 0) {
+    if (ftpLogin(controlSocket, url.user, url.hasPassword ? url.password : NULL) != 0) {
 
         close(controlSocket);
         return 1;

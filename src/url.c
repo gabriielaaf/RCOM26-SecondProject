@@ -100,28 +100,39 @@ int parseURL(const char *input, URL *url) {
     // Extract credentials
     if (at != NULL && at < slash) {
 
-        const char *colon = strchr(start, ':');
+        const char *colon = memchr(start, ':', at - start);
 
-        if (colon == NULL || colon >= at || colon == start) {
+        const char *userEnd = colon != NULL ? colon : at;
 
-            fprintf(stderr, "Invalid credentials\n");
-            return -1;
-        }
+        size_t userLength = userEnd - start;
 
-        size_t userLength = colon - start;
-        size_t passwordLength = at - colon - 1;
+        if (userLength == 0 || userLength >= MAX_URL_LENGTH) {
 
-        if (userLength >= MAX_URL_LENGTH || passwordLength >= MAX_URL_LENGTH) {
-
-            fprintf(stderr, "Credentials too long\n");
+            fprintf(stderr, "Invalid username\n");
             return -1;
         }
 
         memcpy(url->user, start, userLength);
         url->user[userLength] = '\0';
 
-        memcpy(url->password, colon + 1, passwordLength);
-        url->password[passwordLength] = '\0';
+        url->hasPassword = 0;
+        url->password[0] = '\0';
+
+        if (colon != NULL) {
+
+            size_t passwordLength = at - colon - 1;
+
+            if (passwordLength >= MAX_URL_LENGTH) {
+
+                fprintf(stderr, "Password too long\n");
+                return -1;
+            }
+
+            memcpy(url->password, colon + 1, passwordLength);
+            url->password[passwordLength] = '\0';
+
+            url->hasPassword = 1;
+        }
 
         start = at + 1;
 
@@ -129,8 +140,10 @@ int parseURL(const char *input, URL *url) {
 
         strcpy(url->user, "anonymous");
         strcpy(url->password, "anonymous@");
-    }
 
+        url->hasPassword = 1;
+    }
+    
     // Decode credentials
     if (decodeURL(url->user) != 0 || decodeURL(url->password) != 0) {
 
@@ -197,7 +210,23 @@ int parseURL(const char *input, URL *url) {
     }
 
     strcpy(url->rawPath, path);
-    strcpy(url->path, path);
+
+    // Extract optional transfer type
+    char *type = strchr(url->rawPath, ';');
+
+    if (type != NULL) {
+
+        if (strcmp(type, ";type=i") != 0 &&
+            strcmp(type, ";type=I") != 0) {
+
+            fprintf(stderr, "Unsupported FTP transfer type\n");
+            return -1;
+        }
+
+        *type = '\0';
+    }
+
+    strcpy(url->path, url->rawPath);
 
     // Decode file path
     if (decodeURL(url->path) != 0) {

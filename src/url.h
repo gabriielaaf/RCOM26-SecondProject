@@ -7,6 +7,7 @@
 typedef struct {
     char user[MAX_URL_LENGTH];
     char password[MAX_URL_LENGTH];
+    int hasPassword;
     char host[MAX_URL_LENGTH];
     int port;
     char rawPath[MAX_URL_LENGTH];

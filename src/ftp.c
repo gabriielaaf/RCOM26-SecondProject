@@ -154,6 +154,18 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
         return -1;
     }
 
+        // Request password if not provided
+    if (password == NULL) {
+
+        password = getpass("FTP password: ");
+
+        if (password == NULL) {
+
+            fprintf(stderr, "Failed to read FTP password\n");
+            return -1;
+        }
+    }
+
     // Send password
     length = snprintf(command, sizeof(command), "PASS %s", password);
 
