@@ -4,6 +4,7 @@
 
 #include "url.h"
 #include "connection.h"
+#include "ftp.h"
 
 #define FTP_PORT 21
 
@@ -45,6 +46,31 @@ int main(int argc, char *argv[]) {
     }
 
     printf("TCP connection established successfully\n");
+
+    char response[FTP_RESPONSE_SIZE];
+
+    // Receive welcome message
+    if (ftpReadResponse(controlSocket, response) != 220) {
+
+        fprintf(stderr, "FTP server rejected connection\n");
+        close(controlSocket);
+        return 1;
+    }
+
+    // Send QUIT command
+    if (ftpSendCommand(controlSocket, "QUIT") != 0) {
+
+        close(controlSocket);
+        return 1;
+    }
+
+    // Receive goodbye message
+    if (ftpReadResponse(controlSocket, response) != 221) {
+
+        fprintf(stderr, "Failed to terminate FTP session\n");
+        close(controlSocket);
+        return 1;
+    }
 
     close(controlSocket);
 
