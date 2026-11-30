@@ -65,6 +65,13 @@ int main(int argc, char *argv[]) {
 
     printf("FTP authentication successful\n");
 
+    // Navigate to the file directory
+    if (ftpChangeDirectory(controlSocket, url.path) != 0) {
+
+        close(controlSocket);
+        return 1;
+    }
+
     // Set binary mode
     if (ftpSetBinaryMode(controlSocket) != 0) {
 
@@ -97,7 +104,7 @@ int main(int argc, char *argv[]) {
     printf("Data connection established successfully\n");
 
     // Download file
-    if (ftpDownload(controlSocket, dataSocket, url.path, url.filename) != 0) {
+    if (ftpDownload(controlSocket, dataSocket, url.filename, url.filename) != 0) {
 
         close(controlSocket);
         return 1;

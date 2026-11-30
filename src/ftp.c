@@ -177,6 +177,49 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
     return 0;
 }
 
+int ftpChangeDirectory(int sockfd, const char *path) {
+
+    char command[FTP_COMMAND_SIZE];
+    char response[FTP_RESPONSE_SIZE];
+
+    const char *start = path;
+    const char *slash;
+
+    while ((slash = strchr(start, '/')) != NULL) {
+
+        size_t directoryLength = slash - start;
+
+        if (directoryLength == 0 || directoryLength >= FTP_COMMAND_SIZE - 4) {
+
+            fprintf(stderr, "Invalid directory length\n");
+            return -1;
+        }
+
+        int length = snprintf(command, sizeof(command), "CWD %.*s", (int) directoryLength, start);
+
+        if (length < 0 || length >= (int) sizeof(command)) {
+
+            fprintf(stderr, "Invalid directory command\n");
+            return -1;
+        }
+
+        if (ftpSendCommand(sockfd, command) != 0) {
+
+            return -1;
+        }
+
+        if (ftpReadResponse(sockfd, response) != 250) {
+
+            fprintf(stderr, "Failed to change FTP directory\n");
+            return -1;
+        }
+
+        start = slash + 1;
+    }
+
+    return 0;
+}
+
 int ftpSetBinaryMode(int sockfd) {
 
     char response[FTP_RESPONSE_SIZE];

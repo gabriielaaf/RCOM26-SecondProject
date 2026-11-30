@@ -18,4 +18,6 @@ int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port);
 
 int ftpDownload(int controlSocket, int dataSocket, const char *path, const char *filename);
 
+int ftpChangeDirectory(int sockfd, const char *path);
+
 #endif
