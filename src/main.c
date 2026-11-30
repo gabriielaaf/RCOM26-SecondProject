@@ -1,8 +1,11 @@
 #include <stdio.h>
 #include <arpa/inet.h>
+#include <unistd.h>
 
 #include "url.h"
 #include "connection.h"
+
+#define FTP_PORT 21
 
 int main(int argc, char *argv[]) {
 
@@ -15,7 +18,7 @@ int main(int argc, char *argv[]) {
     URL url;
 
     if (parseURL(argv[1], &url) != 0) {
-        
+
         return 1;
     }
 
@@ -33,6 +36,17 @@ int main(int argc, char *argv[]) {
     }
 
     printf("IP Address: %s\n", inet_ntoa(address));
+
+    int controlSocket = connectTCP(address, FTP_PORT);
+
+    if (controlSocket < 0) {
+
+        return 1;
+    }
+
+    printf("TCP connection established successfully\n");
+
+    close(controlSocket);
 
     return 0;
 }
