@@ -22,7 +22,7 @@ static int hexToInt(char c) {
     return -1;
 }
 
-static int decodeURL(char *text, int isPath) {
+int decodeURL(char *text) {
 
     char *read = text;
     char *write = text;
@@ -45,10 +45,6 @@ static int decodeURL(char *text, int isPath) {
             unsigned char decoded = high * 16 + low;
 
             if (decoded < 32 || decoded == 127) {
-                return -1;
-            }
-
-            if (isPath && decoded == '/') {
                 return -1;
             }
 
@@ -136,7 +132,7 @@ int parseURL(const char *input, URL *url) {
     }
 
     // Decode credentials
-    if (decodeURL(url->user, 0) != 0 || decodeURL(url->password, 0) != 0) {
+    if (decodeURL(url->user) != 0 || decodeURL(url->password) != 0) {
 
         fprintf(stderr, "Invalid encoded credentials\n");
         return -1;
@@ -200,34 +196,46 @@ int parseURL(const char *input, URL *url) {
         return -1;
     }
 
+    strcpy(url->rawPath, path);
     strcpy(url->path, path);
 
     // Decode file path
-    if (decodeURL(url->path, 1) != 0) {
+    if (decodeURL(url->path) != 0) {
 
         fprintf(stderr, "Invalid encoded file path\n");
         return -1;
     }
 
-    // Extract filename
-    const char *filename = strrchr(url->path, '/');
+    // Extract filename from original path
+    const char *filename = strrchr(url->rawPath, '/');
 
     if (filename == NULL) {
 
-        filename = url->path;
+        filename = url->rawPath;
 
     } else {
 
         filename++;
     }
 
-    if (*filename == '\0' || strcmp(filename, ".") == 0 || strcmp(filename, "..") == 0) {
+    strcpy(url->filename, filename);
+
+    // Decode filename
+    if (decodeURL(url->filename) != 0) {
+
+        fprintf(stderr, "Invalid encoded filename\n");
+        return -1;
+    }
+
+    // Validate local filename
+    if (url->filename[0] == '\0' ||
+        strchr(url->filename, '/') != NULL ||
+        strcmp(url->filename, ".") == 0 ||
+        strcmp(url->filename, "..") == 0) {
 
         fprintf(stderr, "Invalid filename\n");
         return -1;
     }
-
-    strcpy(url->filename, filename);
 
     return 0;
 }

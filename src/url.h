@@ -9,9 +9,12 @@ typedef struct {
     char password[MAX_URL_LENGTH];
     char host[MAX_URL_LENGTH];
     int port;
+    char rawPath[MAX_URL_LENGTH];
     char path[MAX_URL_LENGTH];
     char filename[MAX_URL_LENGTH];
 } URL;
+
+int decodeURL(char *text);
 
 int parseURL(const char *input, URL *url);
 

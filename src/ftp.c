@@ -1,4 +1,6 @@
 #include "ftp.h"
+#include "url.h"
+
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -181,6 +183,7 @@ int ftpChangeDirectory(int sockfd, const char *path) {
 
     char command[FTP_COMMAND_SIZE];
     char response[FTP_RESPONSE_SIZE];
+    char directory[MAX_URL_LENGTH];
 
     const char *start = path;
     const char *slash;
@@ -189,13 +192,25 @@ int ftpChangeDirectory(int sockfd, const char *path) {
 
         size_t directoryLength = slash - start;
 
-        if (directoryLength == 0 || directoryLength >= FTP_COMMAND_SIZE - 4) {
+        if (directoryLength == 0 || directoryLength >= sizeof(directory)) {
 
             fprintf(stderr, "Invalid directory length\n");
             return -1;
         }
 
-        int length = snprintf(command, sizeof(command), "CWD %.*s", (int) directoryLength, start);
+        // Extract directory
+        memcpy(directory, start, directoryLength);
+        directory[directoryLength] = '\0';
+
+        // Decode directory
+        if (decodeURL(directory) != 0) {
+
+            fprintf(stderr, "Invalid encoded directory\n");
+            return -1;
+        }
+
+        // Build command
+        int length = snprintf(command, sizeof(command), "CWD %s", directory);
 
         if (length < 0 || length >= (int) sizeof(command)) {
 
@@ -204,7 +219,6 @@ int ftpChangeDirectory(int sockfd, const char *path) {
         }
 
         if (ftpSendCommand(sockfd, command) != 0) {
-
             return -1;
         }
 

@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
     printf("FTP authentication successful\n");
 
     // Navigate to the file directory
-    if (ftpChangeDirectory(controlSocket, url.path) != 0) {
+    if (ftpChangeDirectory(controlSocket, url.rawPath) != 0) {
 
         close(controlSocket);
         return 1;
