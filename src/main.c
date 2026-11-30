@@ -58,12 +58,45 @@ int main(int argc, char *argv[]) {
 
     // Authenticate
     if (ftpLogin(controlSocket, url.user, url.password) != 0) {
-        
+
         close(controlSocket);
         return 1;
     }
 
     printf("FTP authentication successful\n");
+
+    // Set binary mode
+    if (ftpSetBinaryMode(controlSocket) != 0) {
+
+        close(controlSocket);
+        return 1;
+    }
+
+    // Enter passive mode
+    struct in_addr dataAddress;
+    int dataPort;
+
+    if (ftpEnterPassiveMode(controlSocket, &dataAddress, &dataPort) != 0) {
+
+        close(controlSocket);
+        return 1;
+    }
+
+    printf("Data IP Address: %s\n", inet_ntoa(dataAddress));
+    printf("Data Port: %d\n", dataPort);
+
+    // Establish data connection
+    int dataSocket = connectTCP(dataAddress, dataPort);
+
+    if (dataSocket < 0) {
+        
+        close(controlSocket);
+        return 1;
+    }
+
+    printf("Data connection established successfully\n");
+
+    close(dataSocket);
 
     // Send QUIT command
     if (ftpSendCommand(controlSocket, "QUIT") != 0) {

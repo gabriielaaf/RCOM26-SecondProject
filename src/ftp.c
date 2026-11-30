@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <errno.h>
+#include <arpa/inet.h>
 
 int ftpSendCommand(int sockfd, const char *command) {
 
@@ -169,6 +170,88 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
     if (code != 230) {
         
         fprintf(stderr, "FTP authentication failed\n");
+        return -1;
+    }
+
+    return 0;
+}
+
+int ftpSetBinaryMode(int sockfd) {
+
+    char response[FTP_RESPONSE_SIZE];
+
+    if (ftpSendCommand(sockfd, "TYPE I") != 0) {
+
+        return -1;
+    }
+
+    if (ftpReadResponse(sockfd, response) != 200) {
+
+        fprintf(stderr, "Failed to set binary mode\n");
+        return -1;
+    }
+
+    return 0;
+}
+
+int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port) {
+    
+    char response[FTP_RESPONSE_SIZE];
+
+    if (ftpSendCommand(sockfd, "PASV") != 0) {
+
+        return -1;
+    }
+
+    if (ftpReadResponse(sockfd, response) != 227) {
+
+        fprintf(stderr, "Failed to enter passive mode\n");
+        return -1;
+    }
+
+    // Find passive mode parameters
+    const char *start = strchr(response, '(');
+
+    if (start == NULL) {
+
+        fprintf(stderr, "Invalid passive mode response\n");
+        return -1;
+    }
+
+    int h1, h2, h3, h4, p1, p2;
+    int end = 0;
+
+    // Extract IP address and port components
+    if (sscanf(start, "(%3d,%3d,%3d,%3d,%3d,%3d)%n", &h1, &h2, &h3, &h4, &p1, &p2, &end) != 6 || end == 0) {
+
+        fprintf(stderr, "Invalid passive mode parameters\n");
+        return -1;
+    }
+
+    // Validate parameters
+    if (h1 < 0 || h1 > 255 || h2 < 0 || h2 > 255 || h3 < 0 || h3 > 255 || h4 < 0 || h4 > 255 || p1 < 0 || p1 > 255 || p2 < 0 || p2 > 255) {
+
+        fprintf(stderr, "Invalid passive mode values\n");
+        return -1;
+    }
+
+    // Calculate port
+    *port = p1 * 256 + p2;
+
+    if (*port == 0) {
+
+        fprintf(stderr, "Invalid passive mode port\n");
+        return -1;
+    }
+
+    // Build IP address
+    char ip[INET_ADDRSTRLEN];
+
+    snprintf(ip, sizeof(ip), "%d.%d.%d.%d", h1, h2, h3, h4);
+
+    if (inet_pton(AF_INET, ip, address) != 1) {
+
+        fprintf(stderr, "Invalid passive mode IP address\n");
         return -1;
     }
 
