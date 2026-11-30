@@ -1,0 +1,5 @@
+# Executable
+/download
+
+# Object files
+*.o

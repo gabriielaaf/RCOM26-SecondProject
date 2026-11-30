@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <errno.h>
 #include <arpa/inet.h>
+#include <unistd.h>
 
 int ftpSendCommand(int sockfd, const char *command) {
 
@@ -256,4 +257,127 @@ int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port) {
     }
 
     return 0;
+}
+
+int ftpDownload(int controlSocket, int dataSocket, const char *path, const char *filename) {
+
+    char command[FTP_COMMAND_SIZE];
+    char response[FTP_RESPONSE_SIZE];
+    char buffer[FTP_DATA_SIZE];
+
+    size_t totalBytes = 0;
+    int result = -1;
+
+    // Create local file
+    FILE *file = fopen(filename, "wbx");
+
+    if (file == NULL) {
+        perror("fopen()");
+        close(dataSocket);
+        return -1;
+    }
+
+    // Build RETR command
+    int length = snprintf(command, sizeof(command), "RETR %s", path);
+
+    if (length < 0 || length >= (int) sizeof(command)) {
+
+        fprintf(stderr, "Invalid file path length\n");
+        goto cleanup;
+    }
+
+    // Request file
+    if (ftpSendCommand(controlSocket, command) != 0) {
+
+        goto cleanup;
+    }
+
+    // Receive preliminary response
+    int code = ftpReadResponse(controlSocket, response);
+
+    if (code != 150 && code != 125) {
+
+        fprintf(stderr, "FTP file request failed\n");
+        goto cleanup;
+    }
+
+    // Receive file data
+    while (1) {
+
+        ssize_t bytes = recv(dataSocket, buffer, sizeof(buffer), 0);
+
+        if (bytes < 0 && errno == EINTR) {
+
+            continue;
+        }
+
+        if (bytes < 0) {
+
+            perror("recv()");
+            goto cleanup;
+        }
+
+        if (bytes == 0) {
+
+            break;
+        }
+
+        if (fwrite(buffer, 1, bytes, file) != (size_t) bytes) {
+
+            fprintf(stderr, "Failed to write file\n");
+            goto cleanup;
+        }
+
+        totalBytes += bytes;
+    }
+
+    // Close data connection
+    close(dataSocket);
+    dataSocket = -1;
+
+    // Close local file
+    int fileResult = fclose(file);
+    file = NULL;
+
+    if (fileResult != 0) {
+
+        perror("fclose()");
+        goto cleanup;
+    }
+
+    // Receive final transfer response
+    code = ftpReadResponse(controlSocket, response);
+
+    if (code != 226 && code != 250) {
+
+        fprintf(stderr, "FTP transfer failed\n");
+        goto cleanup;
+    }
+
+    printf("File downloaded successfully: %s\n", filename);
+    printf("Total bytes received: %zu\n", totalBytes);
+
+    result = 0;
+
+cleanup:
+
+    if (file != NULL) {
+
+        fclose(file);
+    }
+
+    if (dataSocket >= 0) {
+
+        close(dataSocket);
+    }
+
+    if (result != 0) {
+
+        if (remove(filename) != 0) {
+
+            perror("remove()");
+        }
+    }
+
+    return result;
 }

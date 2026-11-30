@@ -96,7 +96,12 @@ int main(int argc, char *argv[]) {
 
     printf("Data connection established successfully\n");
 
-    close(dataSocket);
+    // Download file
+    if (ftpDownload(controlSocket, dataSocket, url.path, url.filename) != 0) {
+
+        close(controlSocket);
+        return 1;
+    }
 
     // Send QUIT command
     if (ftpSendCommand(controlSocket, "QUIT") != 0) {
