@@ -1,0 +1,114 @@
+#include "url.h"
+#include <string.h>
+#include <stdio.h>
+
+int parseURL(const char *input, URL *url) {
+    // Validate protocol
+    if (input == NULL || url == NULL || strncmp(input, "ftp://", 6) != 0) {
+
+        fprintf(stderr, "Invalid FTP URL\n");
+        return -1;
+    }
+
+    // Reject characters that could interfere with FTP commands
+    if (strchr(input, '\r') != NULL || strchr(input, '\n') != NULL) {
+
+        fprintf(stderr, "Invalid URL characters\n");
+        return -1;
+    }
+
+    const char *start = input + 6;
+
+    const char *slash = strchr(start, '/');
+    const char *at = strchr(start, '@');
+
+    // Validate file path
+    if (slash == NULL || *(slash + 1) == '\0') {
+
+        fprintf(stderr, "Missing file path\n");
+        return -1;
+    }
+
+    // Extract credentials
+    if (at != NULL && at < slash) {
+
+        const char *colon = strchr(start, ':');
+
+        if (colon == NULL || colon >= at || colon == start) {
+
+            fprintf(stderr, "Invalid credentials\n");
+            return -1;
+        }
+
+        size_t userLength = colon - start;
+        size_t passwordLength = at - colon - 1;
+
+        if (userLength >= MAX_URL_LENGTH || passwordLength >= MAX_URL_LENGTH) {
+
+            fprintf(stderr, "Credentials too long\n");
+            return -1;
+        }
+
+        memcpy(url->user, start, userLength);
+        url->user[userLength] = '\0';
+
+        memcpy(url->password, colon + 1, passwordLength);
+        url->password[passwordLength] = '\0';
+
+        start = at + 1;
+    } else {
+
+        strcpy(url->user, "anonymous");
+        strcpy(url->password, "anonymous@");
+    }
+
+    // Extract host
+    size_t hostLength = slash - start;
+
+    if (hostLength == 0 || hostLength >= MAX_URL_LENGTH) {
+
+        fprintf(stderr, "Invalid host\n");
+        return -1;
+    }
+
+    memcpy(url->host, start, hostLength);
+    url->host[hostLength] = '\0';
+
+    if (strpbrk(url->host, "@: \t") != NULL) {
+
+        fprintf(stderr, "Invalid host characters\n");
+        return -1;
+    }
+
+    // Extract path
+    const char *path = slash + 1;
+
+    if (strlen(path) >= MAX_URL_LENGTH) {
+
+        fprintf(stderr, "File path too long\n");
+        return -1;
+    }
+
+    strcpy(url->path, path);
+
+    // Extract filename
+    const char *filename = strrchr(url->path, '/');
+
+    if (filename == NULL) {
+
+        filename = url->path;
+    } else {
+
+        filename++;
+    }
+
+    if (*filename == '\0' || strcmp(filename, ".") == 0 || strcmp(filename, "..") == 0) {
+        
+        fprintf(stderr, "Invalid filename\n");
+        return -1;
+    }
+
+    strcpy(url->filename, filename);
+
+    return 0;
+}

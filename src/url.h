@@ -1,0 +1,16 @@
+#ifndef URL_H
+#define URL_H
+
+#define MAX_URL_LENGTH 1024
+
+typedef struct {
+    char user[MAX_URL_LENGTH];
+    char password[MAX_URL_LENGTH];
+    char host[MAX_URL_LENGTH];
+    char path[MAX_URL_LENGTH];
+    char filename[MAX_URL_LENGTH];
+} URL;
+
+int parseURL(const char *input, URL *url);
+
+#endif
