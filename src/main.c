@@ -14,10 +14,10 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    // Parse FTP URL
     URL url;
 
     if (parseURL(argv[1], &url) != 0) {
-
         return 1;
     }
 
@@ -28,55 +28,58 @@ int main(int argc, char *argv[]) {
     printf("Filename: %s\n", url.filename);
     printf("Port:     %d\n", url.port);
 
+    // Resolve hostname
     struct in_addr address;
 
     if (resolveHost(url.host, &address) != 0) {
-
         return 1;
     }
 
     printf("IP Address: %s\n", inet_ntoa(address));
 
+    // Establish control connection
     int controlSocket = connectTCP(address, url.port);
 
     if (controlSocket < 0) {
-
         return 1;
     }
 
-    printf("TCP connection established successfully\n");
+    int result = 1;
 
     char response[FTP_RESPONSE_SIZE];
 
-    // Receive welcome message
-    if (ftpReadResponse(controlSocket, response) != 220) {
+    printf("TCP connection established successfully\n");
 
-        fprintf(stderr, "FTP server rejected connection\n");
-        close(controlSocket);
-        return 1;
+    // Receive welcome message
+    int code = ftpReadResponse(controlSocket, response);
+
+    if (code == 120) {
+        code = ftpReadResponse(controlSocket, response);
+    }
+
+    if (code != 220) {
+
+        fprintf(stderr, "FTP welcome response failed\n");
+        goto cleanup;
     }
 
     // Authenticate
-    if (ftpLogin(controlSocket, url.user, url.hasPassword ? url.password : NULL) != 0) {
+    if (ftpLogin(controlSocket, url.user,
+                 url.hasPassword ? url.password : NULL) != 0) {
 
-        close(controlSocket);
-        return 1;
+        goto cleanup;
     }
 
     printf("FTP authentication successful\n");
 
-    // Navigate to the file directory
+    // Navigate to file directory
     if (ftpChangeDirectory(controlSocket, url.rawPath) != 0) {
-
-        close(controlSocket);
-        return 1;
+        goto cleanup;
     }
 
     // Set binary mode
     if (ftpSetBinaryMode(controlSocket) != 0) {
-
-        close(controlSocket);
-        return 1;
+        goto cleanup;
     }
 
     // Enter passive mode
@@ -84,9 +87,15 @@ int main(int argc, char *argv[]) {
     int dataPort;
 
     if (ftpEnterPassiveMode(controlSocket, &dataAddress, &dataPort) != 0) {
+        goto cleanup;
+    }
 
-        close(controlSocket);
-        return 1;
+    // Keep the data connection on the same host as the control connection
+    if (dataAddress.s_addr != address.s_addr) {
+
+        fprintf(stderr, "Ignoring different PASV address; using control server IP\n");
+
+        dataAddress = address;
     }
 
     printf("Data IP Address: %s\n", inet_ntoa(dataAddress));
@@ -96,36 +105,31 @@ int main(int argc, char *argv[]) {
     int dataSocket = connectTCP(dataAddress, dataPort);
 
     if (dataSocket < 0) {
-        
-        close(controlSocket);
-        return 1;
+
+        fprintf(stderr, "Failed to establish FTP data connection\n");
+        goto cleanup;
     }
 
     printf("Data connection established successfully\n");
 
     // Download file
-    if (ftpDownload(controlSocket, dataSocket, url.filename, url.filename) != 0) {
-
-        close(controlSocket);
-        return 1;
+    if (ftpDownload(controlSocket, dataSocket, url.filename) != 0) {
+        goto cleanup;
     }
 
-    // Send QUIT command
-    if (ftpSendCommand(controlSocket, "QUIT") != 0) {
-
-        close(controlSocket);
-        return 1;
-    }
-
-    // Receive goodbye message
-    if (ftpReadResponse(controlSocket, response) != 221) {
+    // Terminate FTP session
+    if (ftpSendCommand(controlSocket, "QUIT") != 0 ||
+        ftpReadResponse(controlSocket, response) != 221) {
 
         fprintf(stderr, "Failed to terminate FTP session\n");
-        close(controlSocket);
-        return 1;
+        goto cleanup;
     }
+
+    result = 0;
+
+cleanup:
 
     close(controlSocket);
 
-    return 0;
+    return result;
 }

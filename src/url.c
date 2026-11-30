@@ -1,23 +1,16 @@
 #include "url.h"
 
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
 
 static int hexToInt(char c) {
 
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
 
     return -1;
 }
@@ -29,39 +22,31 @@ int decodeURL(char *text) {
 
     while (*read != '\0') {
 
-        if (*read == '%') {
+        unsigned char c = (unsigned char) *read++;
 
-            if (read[1] == '\0' || read[2] == '\0') {
+        if (c == '%') {
+
+            if (read[0] == '\0' || read[1] == '\0') {
                 return -1;
             }
 
-            int high = hexToInt(read[1]);
-            int low = hexToInt(read[2]);
+            int high = hexToInt(read[0]);
+            int low = hexToInt(read[1]);
 
             if (high < 0 || low < 0) {
                 return -1;
             }
 
-            unsigned char decoded = high * 16 + low;
+            c = (unsigned char) (high * 16 + low);
 
-            if (decoded < 32 || decoded == 127) {
-                return -1;
-            }
-
-            *write++ = (char) decoded;
-
-            read += 3;
-
-        } else {
-
-            unsigned char c = (unsigned char) *read;
-
-            if (c < 32 || c == 127) {
-                return -1;
-            }
-
-            *write++ = *read++;
+            read += 2;
         }
+
+        if (c < 32 || c == 127) {
+            return -1;
+        }
+
+        *write++ = (char) c;
     }
 
     *write = '\0';
@@ -69,126 +54,97 @@ int decodeURL(char *text) {
     return 0;
 }
 
-int parseURL(const char *input, URL *url) {
+static int copyPart(char *dest, const char *start, size_t length) {
 
-    // Validate protocol
-    if (input == NULL || url == NULL || strncmp(input, "ftp://", 6) != 0) {
-
-        fprintf(stderr, "Invalid FTP URL\n");
+    if (length >= MAX_URL_LENGTH) {
         return -1;
     }
 
-    // Reject characters that could interfere with FTP commands
-    if (strchr(input, '\r') != NULL || strchr(input, '\n') != NULL) {
+    memcpy(dest, start, length);
+    dest[length] = '\0';
 
-        fprintf(stderr, "Invalid URL characters\n");
-        return -1;
-    }
+    return 0;
+}
 
-    const char *start = input + 6;
+static int parseCredentials(const char *start, const char *at, URL *url) {
 
-    const char *slash = strchr(start, '/');
-    const char *at = strchr(start, '@');
-
-    // Validate file path
-    if (slash == NULL || *(slash + 1) == '\0') {
-
-        fprintf(stderr, "Missing file path\n");
-        return -1;
-    }
-
-    // Extract credentials
-    if (at != NULL && at < slash) {
-
-        const char *colon = memchr(start, ':', at - start);
-
-        const char *userEnd = colon != NULL ? colon : at;
-
-        size_t userLength = userEnd - start;
-
-        if (userLength == 0 || userLength >= MAX_URL_LENGTH) {
-
-            fprintf(stderr, "Invalid username\n");
-            return -1;
-        }
-
-        memcpy(url->user, start, userLength);
-        url->user[userLength] = '\0';
-
-        url->hasPassword = 0;
-        url->password[0] = '\0';
-
-        if (colon != NULL) {
-
-            size_t passwordLength = at - colon - 1;
-
-            if (passwordLength >= MAX_URL_LENGTH) {
-
-                fprintf(stderr, "Password too long\n");
-                return -1;
-            }
-
-            memcpy(url->password, colon + 1, passwordLength);
-            url->password[passwordLength] = '\0';
-
-            url->hasPassword = 1;
-        }
-
-        start = at + 1;
-
-    } else {
+    // Anonymous authentication
+    if (at == NULL) {
 
         strcpy(url->user, "anonymous");
         strcpy(url->password, "anonymous@");
 
         url->hasPassword = 1;
+
+        return 0;
     }
-    
+
+    const char *colon = memchr(start, ':', at - start);
+    const char *userEnd = colon != NULL ? colon : at;
+
+    // Extract username
+    if (userEnd == start ||
+        copyPart(url->user, start, userEnd - start) != 0) {
+
+        fprintf(stderr, "Invalid username\n");
+        return -1;
+    }
+
+    // Extract optional password
+    url->hasPassword = colon != NULL;
+    url->password[0] = '\0';
+
+    if (colon != NULL &&
+        copyPart(url->password, colon + 1, at - colon - 1) != 0) {
+
+        fprintf(stderr, "Password too long\n");
+        return -1;
+    }
+
     // Decode credentials
-    if (decodeURL(url->user) != 0 || decodeURL(url->password) != 0) {
+    if (decodeURL(url->user) != 0 ||
+        decodeURL(url->password) != 0) {
 
         fprintf(stderr, "Invalid encoded credentials\n");
         return -1;
     }
 
-    // Extract host and port
-    const char *portSeparator = memchr(start, ':', slash - start);
+    return 0;
+}
 
-    const char *hostEnd = portSeparator != NULL
-                        ? portSeparator
-                        : slash;
+static int parseHost(const char *start, const char *slash, URL *url) {
 
-    size_t hostLength = hostEnd - start;
+    const char *separator = memchr(start, ':', slash - start);
 
-    if (hostLength == 0 || hostLength >= MAX_URL_LENGTH) {
+    const char *hostEnd = separator != NULL ? separator : slash;
+
+    // Extract and validate hostname
+    if (hostEnd == start ||
+        copyPart(url->host, start, hostEnd - start) != 0 ||
+        url->host[strspn(url->host,
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] != '\0') {
 
         fprintf(stderr, "Invalid host\n");
         return -1;
     }
 
-    memcpy(url->host, start, hostLength);
-    url->host[hostLength] = '\0';
-
-    if (strpbrk(url->host, "@: \t") != NULL) {
-
-        fprintf(stderr, "Invalid host characters\n");
-        return -1;
-    }
-
-    // Extract port
+    // Default FTP port
     url->port = FTP_PORT;
 
-    if (portSeparator != NULL) {
+    // Extract optional port
+    if (separator != NULL) {
 
-        const char *portStart = portSeparator + 1;
+        const char *portStart = separator + 1;
 
-        if (portStart == slash || portStart + strspn(portStart, "0123456789") != slash) {
+        if (portStart == slash ||
+            portStart + strspn(portStart, "0123456789") != slash) {
 
             fprintf(stderr, "Invalid port\n");
             return -1;
         }
 
         errno = 0;
+
         long port = strtol(portStart, NULL, 10);
 
         if (errno == ERANGE || port < 1 || port > 65535) {
@@ -200,24 +156,24 @@ int parseURL(const char *input, URL *url) {
         url->port = (int) port;
     }
 
-    // Extract path
-    const char *path = slash + 1;
+    return 0;
+}
 
-    if (strlen(path) >= MAX_URL_LENGTH) {
+static int parsePath(const char *path, URL *url) {
+
+    // Preserve original path
+    if (copyPart(url->rawPath, path, strlen(path)) != 0) {
 
         fprintf(stderr, "File path too long\n");
         return -1;
     }
-
-    strcpy(url->rawPath, path);
 
     // Extract optional transfer type
     char *type = strchr(url->rawPath, ';');
 
     if (type != NULL) {
 
-        if (strcmp(type, ";type=i") != 0 &&
-            strcmp(type, ";type=I") != 0) {
+        if (strcasecmp(type, ";type=i") != 0) {
 
             fprintf(stderr, "Unsupported FTP transfer type\n");
             return -1;
@@ -226,9 +182,18 @@ int parseURL(const char *input, URL *url) {
         *type = '\0';
     }
 
+    // Validate path components
+    if (url->rawPath[0] == '\0' ||
+        url->rawPath[0] == '/' ||
+        strstr(url->rawPath, "//") != NULL) {
+
+        fprintf(stderr, "Invalid file path\n");
+        return -1;
+    }
+
+    // Decode path
     strcpy(url->path, url->rawPath);
 
-    // Decode file path
     if (decodeURL(url->path) != 0) {
 
         fprintf(stderr, "Invalid encoded file path\n");
@@ -238,26 +203,12 @@ int parseURL(const char *input, URL *url) {
     // Extract filename from original path
     const char *filename = strrchr(url->rawPath, '/');
 
-    if (filename == NULL) {
+    strcpy(url->filename,
+           filename == NULL ? url->rawPath : filename + 1);
 
-        filename = url->rawPath;
-
-    } else {
-
-        filename++;
-    }
-
-    strcpy(url->filename, filename);
-
-    // Decode filename
-    if (decodeURL(url->filename) != 0) {
-
-        fprintf(stderr, "Invalid encoded filename\n");
-        return -1;
-    }
-
-    // Validate local filename
-    if (url->filename[0] == '\0' ||
+    // Decode and validate local filename
+    if (decodeURL(url->filename) != 0 ||
+        url->filename[0] == '\0' ||
         strchr(url->filename, '/') != NULL ||
         strcmp(url->filename, ".") == 0 ||
         strcmp(url->filename, "..") == 0) {
@@ -267,4 +218,44 @@ int parseURL(const char *input, URL *url) {
     }
 
     return 0;
+}
+
+int parseURL(const char *input, URL *url) {
+
+    // Validate protocol
+    if (input == NULL || url == NULL ||
+        strncasecmp(input, "ftp://", 6) != 0) {
+
+        fprintf(stderr, "Invalid FTP URL\n");
+        return -1;
+    }
+
+    const char *start = input + 6;
+    const char *slash = strchr(start, '/');
+
+    // Validate file path
+    if (slash == NULL || slash[1] == '\0') {
+
+        fprintf(stderr, "Missing file path\n");
+        return -1;
+    }
+
+    // Locate credentials
+    const char *at = memchr(start, '@', slash - start);
+
+    if (parseCredentials(start, at, url) != 0) {
+        return -1;
+    }
+
+    if (at != NULL) {
+        start = at + 1;
+    }
+
+    // Parse hostname and port
+    if (parseHost(start, slash, url) != 0) {
+        return -1;
+    }
+
+    // Parse file path and filename
+    return parsePath(slash + 1, url);
 }

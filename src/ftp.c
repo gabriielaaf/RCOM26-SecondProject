@@ -7,6 +7,12 @@
 #include <errno.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <stdint.h>
+
+static int isTimeout(void) {
+
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+}
 
 int ftpSendCommand(int sockfd, const char *command) {
 
@@ -28,10 +34,11 @@ int ftpSendCommand(int sockfd, const char *command) {
 
     size_t total = 0;
 
+    // Ensure the entire command is sent
     while (total < (size_t) length) {
 
         ssize_t bytes = send(sockfd, buffer + total,
-                             length - total, MSG_NOSIGNAL);
+                             (size_t) length - total, MSG_NOSIGNAL);
 
         if (bytes < 0 && errno == EINTR) {
             continue;
@@ -39,9 +46,13 @@ int ftpSendCommand(int sockfd, const char *command) {
 
         if (bytes <= 0) {
 
-            if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (bytes < 0 && isTimeout()) {
 
                 fprintf(stderr, "FTP command send timed out\n");
+
+            } else if (bytes < 0) {
+
+                perror("FTP command send");
 
             } else {
 
@@ -51,7 +62,7 @@ int ftpSendCommand(int sockfd, const char *command) {
             return -1;
         }
 
-        total += bytes;
+        total += (size_t) bytes;
     }
 
     return 0;
@@ -61,26 +72,36 @@ static int ftpReadLine(int sockfd, char *buffer) {
 
     size_t total = 0;
 
+    // Read one complete line
     while (total < FTP_RESPONSE_SIZE - 1) {
 
         ssize_t bytes = recv(sockfd, buffer + total, 1, 0);
 
         if (bytes < 0 && errno == EINTR) {
-
             continue;
         }
 
         if (bytes <= 0) {
 
-            if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (bytes < 0 && isTimeout()) {
 
                 fprintf(stderr, "FTP response timed out\n");
 
+            } else if (bytes < 0) {
+
+                perror("FTP response receive");
+
             } else {
 
-                fprintf(stderr, "Failed to receive FTP response\n");
+                fprintf(stderr, "FTP control connection closed\n");
             }
 
+            return -1;
+        }
+
+        if (buffer[total] == '\0') {
+
+            fprintf(stderr, "Invalid FTP response character\n");
             return -1;
         }
 
@@ -101,58 +122,72 @@ static int ftpReadLine(int sockfd, char *buffer) {
 int ftpReadResponse(int sockfd, char *response) {
 
     if (ftpReadLine(sockfd, response) != 0) {
-
         return -1;
     }
 
     printf("%s", response);
 
-    if (strlen(response) < 4 || strspn(response, "0123456789") != 3 || (response[3] != ' ' && response[3] != '-')) {
+    // Validate response format
+    if (strlen(response) < 4 ||
+        strspn(response, "0123456789") != 3 ||
+        response[0] < '1' || response[0] > '5' ||
+        (response[3] != ' ' && response[3] != '-')) {
 
         fprintf(stderr, "Invalid FTP response\n");
         return -1;
     }
 
+    // Extract response code
     char code[4];
 
     memcpy(code, response, 3);
     code[3] = '\0';
 
-    int responseCode = (code[0] - '0') * 100 + (code[1] - '0') * 10 + (code[2] - '0');
+    int responseCode = (code[0] - '0') * 100
+                     + (code[1] - '0') * 10
+                     + (code[2] - '0');
 
+    // Handle multiline responses
     if (response[3] == '-') {
 
         do {
 
             if (ftpReadLine(sockfd, response) != 0) {
-
                 return -1;
             }
 
             printf("%s", response);
 
-        } while (strncmp(response, code, 3) != 0 || response[3] != ' ');
+        } while (strncmp(response, code, 3) != 0 ||
+                 response[3] != ' ');
     }
 
     return responseCode;
 }
 
-int ftpLogin(int sockfd, const char *user, const char *password) {
-    
-    char command[FTP_COMMAND_SIZE];
-    char response[FTP_RESPONSE_SIZE];
+static int ftpCommandWithArgument(int sockfd, const char *verb,
+                                  const char *argument) {
 
-    // Send username
-    int length = snprintf(command, sizeof(command), "USER %s", user);
+    char command[FTP_COMMAND_SIZE];
+
+    int length = snprintf(command, sizeof(command),
+                          "%s %s", verb, argument);
 
     if (length < 0 || length >= (int) sizeof(command)) {
 
-        fprintf(stderr, "Invalid username length\n");
+        fprintf(stderr, "Invalid %s command length\n", verb);
         return -1;
     }
 
-    if (ftpSendCommand(sockfd, command) != 0) {
+    return ftpSendCommand(sockfd, command);
+}
 
+int ftpLogin(int sockfd, const char *user, const char *password) {
+
+    char response[FTP_RESPONSE_SIZE];
+
+    // Send username
+    if (ftpCommandWithArgument(sockfd, "USER", user) != 0) {
         return -1;
     }
 
@@ -160,18 +195,17 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
 
     // Already authenticated
     if (code == 230) {
-
         return 0;
     }
 
     // Password required
     if (code != 331) {
 
-        fprintf(stderr, "FTP username rejected\n");
+        fprintf(stderr, "FTP username rejected or login response failed\n");
         return -1;
     }
 
-        // Request password if not provided
+    // Request password if not provided
     if (password == NULL) {
 
         password = getpass("FTP password: ");
@@ -184,23 +218,12 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
     }
 
     // Send password
-    length = snprintf(command, sizeof(command), "PASS %s", password);
-
-    if (length < 0 || length >= (int) sizeof(command)) {
-
-        fprintf(stderr, "Invalid password length\n");
+    if (ftpCommandWithArgument(sockfd, "PASS", password) != 0) {
         return -1;
     }
 
-    if (ftpSendCommand(sockfd, command) != 0) {
+    if (ftpReadResponse(sockfd, response) != 230) {
 
-        return -1;
-    }
-
-    code = ftpReadResponse(sockfd, response);
-
-    if (code != 230) {
-        
         fprintf(stderr, "FTP authentication failed\n");
         return -1;
     }
@@ -210,44 +233,34 @@ int ftpLogin(int sockfd, const char *user, const char *password) {
 
 int ftpChangeDirectory(int sockfd, const char *path) {
 
-    char command[FTP_COMMAND_SIZE];
     char response[FTP_RESPONSE_SIZE];
     char directory[MAX_URL_LENGTH];
 
     const char *start = path;
     const char *slash;
 
+    // Navigate through each directory component
     while ((slash = strchr(start, '/')) != NULL) {
 
-        size_t directoryLength = slash - start;
+        size_t length = slash - start;
 
-        if (directoryLength == 0 || directoryLength >= sizeof(directory)) {
+        if (length == 0 || length >= sizeof(directory)) {
 
             fprintf(stderr, "Invalid directory length\n");
             return -1;
         }
 
-        // Extract directory
-        memcpy(directory, start, directoryLength);
-        directory[directoryLength] = '\0';
+        memcpy(directory, start, length);
+        directory[length] = '\0';
 
-        // Decode directory
+        // Decode directory after separating components
         if (decodeURL(directory) != 0) {
 
             fprintf(stderr, "Invalid encoded directory\n");
             return -1;
         }
 
-        // Build command
-        int length = snprintf(command, sizeof(command), "CWD %s", directory);
-
-        if (length < 0 || length >= (int) sizeof(command)) {
-
-            fprintf(stderr, "Invalid directory command\n");
-            return -1;
-        }
-
-        if (ftpSendCommand(sockfd, command) != 0) {
+        if (ftpCommandWithArgument(sockfd, "CWD", directory) != 0) {
             return -1;
         }
 
@@ -268,7 +281,6 @@ int ftpSetBinaryMode(int sockfd) {
     char response[FTP_RESPONSE_SIZE];
 
     if (ftpSendCommand(sockfd, "TYPE I") != 0) {
-
         return -1;
     }
 
@@ -282,11 +294,10 @@ int ftpSetBinaryMode(int sockfd) {
 }
 
 int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port) {
-    
+
     char response[FTP_RESPONSE_SIZE];
 
     if (ftpSendCommand(sockfd, "PASV") != 0) {
-
         return -1;
     }
 
@@ -296,34 +307,35 @@ int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port) {
         return -1;
     }
 
-    // Find passive mode parameters
+    // Locate passive mode parameters
     const char *start = strchr(response, '(');
 
-    if (start == NULL) {
+    int values[6];
+    int end = 0;
+
+    // Extract IP address and port components
+    if (start == NULL ||
+        sscanf(start, "(%3d,%3d,%3d,%3d,%3d,%3d)%n",
+               &values[0], &values[1], &values[2],
+               &values[3], &values[4], &values[5], &end) != 6 ||
+        end == 0) {
 
         fprintf(stderr, "Invalid passive mode response\n");
         return -1;
     }
 
-    int h1, h2, h3, h4, p1, p2;
-    int end = 0;
+    // Validate all six components
+    for (int i = 0; i < 6; i++) {
 
-    // Extract IP address and port components
-    if (sscanf(start, "(%3d,%3d,%3d,%3d,%3d,%3d)%n", &h1, &h2, &h3, &h4, &p1, &p2, &end) != 6 || end == 0) {
+        if (values[i] < 0 || values[i] > 255) {
 
-        fprintf(stderr, "Invalid passive mode parameters\n");
-        return -1;
+            fprintf(stderr, "Invalid passive mode values\n");
+            return -1;
+        }
     }
 
-    // Validate parameters
-    if (h1 < 0 || h1 > 255 || h2 < 0 || h2 > 255 || h3 < 0 || h3 > 255 || h4 < 0 || h4 > 255 || p1 < 0 || p1 > 255 || p2 < 0 || p2 > 255) {
-
-        fprintf(stderr, "Invalid passive mode values\n");
-        return -1;
-    }
-
-    // Calculate port
-    *port = p1 * 256 + p2;
+    // Calculate data connection port
+    *port = values[4] * 256 + values[5];
 
     if (*port == 0) {
 
@@ -331,50 +343,38 @@ int ftpEnterPassiveMode(int sockfd, struct in_addr *address, int *port) {
         return -1;
     }
 
-    // Build IP address
-    char ip[INET_ADDRSTRLEN];
+    // Build IPv4 address
+    uint32_t ip = ((uint32_t) values[0] << 24) |
+                  ((uint32_t) values[1] << 16) |
+                  ((uint32_t) values[2] << 8) |
+                   (uint32_t) values[3];
 
-    snprintf(ip, sizeof(ip), "%d.%d.%d.%d", h1, h2, h3, h4);
-
-    if (inet_pton(AF_INET, ip, address) != 1) {
-
-        fprintf(stderr, "Invalid passive mode IP address\n");
-        return -1;
-    }
+    address->s_addr = htonl(ip);
 
     return 0;
 }
 
-int ftpDownload(int controlSocket, int dataSocket, const char *path, const char *filename) {
+// Owns and closes dataSocket on every return path.
+int ftpDownload(int controlSocket, int dataSocket, const char *filename) {
 
-    char command[FTP_COMMAND_SIZE];
     char response[FTP_RESPONSE_SIZE];
     char buffer[FTP_DATA_SIZE];
 
     size_t totalBytes = 0;
     int result = -1;
 
-    // Create local file
+    // Create local file without overwriting existing files
     FILE *file = fopen(filename, "wbx");
 
     if (file == NULL) {
+
         perror("fopen()");
         close(dataSocket);
         return -1;
     }
 
-    // Build RETR command
-    int length = snprintf(command, sizeof(command), "RETR %s", path);
-
-    if (length < 0 || length >= (int) sizeof(command)) {
-
-        fprintf(stderr, "Invalid file path length\n");
-        goto cleanup;
-    }
-
     // Request file
-    if (ftpSendCommand(controlSocket, command) != 0) {
-
+    if (ftpCommandWithArgument(controlSocket, "RETR", filename) != 0) {
         goto cleanup;
     }
 
@@ -393,36 +393,34 @@ int ftpDownload(int controlSocket, int dataSocket, const char *path, const char 
         ssize_t bytes = recv(dataSocket, buffer, sizeof(buffer), 0);
 
         if (bytes < 0 && errno == EINTR) {
-
             continue;
         }
 
         if (bytes < 0) {
 
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (isTimeout()) {
 
                 fprintf(stderr, "FTP data transfer timed out\n");
 
             } else {
 
-                perror("recv()");
+                perror("FTP data receive");
             }
 
             goto cleanup;
         }
 
         if (bytes == 0) {
-
             break;
         }
 
-        if (fwrite(buffer, 1, bytes, file) != (size_t) bytes) {
+        if (fwrite(buffer, 1, (size_t) bytes, file) != (size_t) bytes) {
 
             fprintf(stderr, "Failed to write file\n");
             goto cleanup;
         }
 
-        totalBytes += bytes;
+        totalBytes += (size_t) bytes;
     }
 
     // Close data connection
@@ -456,21 +454,16 @@ int ftpDownload(int controlSocket, int dataSocket, const char *path, const char 
 cleanup:
 
     if (file != NULL) {
-
         fclose(file);
     }
 
     if (dataSocket >= 0) {
-
         close(dataSocket);
     }
 
-    if (result != 0) {
-
-        if (remove(filename) != 0) {
-
-            perror("remove()");
-        }
+    // Remove incomplete file
+    if (result != 0 && remove(filename) != 0) {
+        perror("remove()");
     }
 
     return result;
