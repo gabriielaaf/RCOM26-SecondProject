@@ -78,7 +78,7 @@ static int ftpReadLine(int sockfd, char *buffer) {
 }
 
 int ftpReadResponse(int sockfd, char *response) {
-    
+
     if (ftpReadLine(sockfd, response) != 0) {
 
         return -1;
@@ -114,4 +114,63 @@ int ftpReadResponse(int sockfd, char *response) {
     }
 
     return responseCode;
+}
+
+int ftpLogin(int sockfd, const char *user, const char *password) {
+    
+    char command[FTP_COMMAND_SIZE];
+    char response[FTP_RESPONSE_SIZE];
+
+    // Send username
+    int length = snprintf(command, sizeof(command), "USER %s", user);
+
+    if (length < 0 || length >= (int) sizeof(command)) {
+
+        fprintf(stderr, "Invalid username length\n");
+        return -1;
+    }
+
+    if (ftpSendCommand(sockfd, command) != 0) {
+
+        return -1;
+    }
+
+    int code = ftpReadResponse(sockfd, response);
+
+    // Already authenticated
+    if (code == 230) {
+
+        return 0;
+    }
+
+    // Password required
+    if (code != 331) {
+
+        fprintf(stderr, "FTP username rejected\n");
+        return -1;
+    }
+
+    // Send password
+    length = snprintf(command, sizeof(command), "PASS %s", password);
+
+    if (length < 0 || length >= (int) sizeof(command)) {
+
+        fprintf(stderr, "Invalid password length\n");
+        return -1;
+    }
+
+    if (ftpSendCommand(sockfd, command) != 0) {
+
+        return -1;
+    }
+
+    code = ftpReadResponse(sockfd, response);
+
+    if (code != 230) {
+        
+        fprintf(stderr, "FTP authentication failed\n");
+        return -1;
+    }
+
+    return 0;
 }

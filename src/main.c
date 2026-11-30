@@ -56,6 +56,15 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    // Authenticate
+    if (ftpLogin(controlSocket, url.user, url.password) != 0) {
+        
+        close(controlSocket);
+        return 1;
+    }
+
+    printf("FTP authentication successful\n");
+
     // Send QUIT command
     if (ftpSendCommand(controlSocket, "QUIT") != 0) {
 
