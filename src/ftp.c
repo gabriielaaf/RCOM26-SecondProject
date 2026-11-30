@@ -38,7 +38,16 @@ int ftpSendCommand(int sockfd, const char *command) {
         }
 
         if (bytes <= 0) {
-            fprintf(stderr, "Failed to send FTP command\n");
+
+            if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+
+                fprintf(stderr, "FTP command send timed out\n");
+
+            } else {
+
+                fprintf(stderr, "Failed to send FTP command\n");
+            }
+
             return -1;
         }
 
@@ -63,7 +72,15 @@ static int ftpReadLine(int sockfd, char *buffer) {
 
         if (bytes <= 0) {
 
-            fprintf(stderr, "Failed to receive FTP response\n");
+            if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+
+                fprintf(stderr, "FTP response timed out\n");
+
+            } else {
+
+                fprintf(stderr, "Failed to receive FTP response\n");
+            }
+
             return -1;
         }
 
@@ -382,7 +399,15 @@ int ftpDownload(int controlSocket, int dataSocket, const char *path, const char 
 
         if (bytes < 0) {
 
-            perror("recv()");
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+
+                fprintf(stderr, "FTP data transfer timed out\n");
+
+            } else {
+
+                perror("recv()");
+            }
+
             goto cleanup;
         }
 
