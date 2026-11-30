@@ -6,8 +6,6 @@
 #include "connection.h"
 #include "ftp.h"
 
-#define FTP_PORT 21
-
 int main(int argc, char *argv[]) {
 
     if (argc != 2) {
@@ -28,6 +26,7 @@ int main(int argc, char *argv[]) {
     printf("Host:     %s\n", url.host);
     printf("Path:     %s\n", url.path);
     printf("Filename: %s\n", url.filename);
+    printf("Port:     %d\n", url.port);
 
     struct in_addr address;
 
@@ -38,7 +37,7 @@ int main(int argc, char *argv[]) {
 
     printf("IP Address: %s\n", inet_ntoa(address));
 
-    int controlSocket = connectTCP(address, FTP_PORT);
+    int controlSocket = connectTCP(address, url.port);
 
     if (controlSocket < 0) {
 

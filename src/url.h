@@ -2,11 +2,13 @@
 #define URL_H
 
 #define MAX_URL_LENGTH 1024
+#define FTP_PORT 21
 
 typedef struct {
     char user[MAX_URL_LENGTH];
     char password[MAX_URL_LENGTH];
     char host[MAX_URL_LENGTH];
+    int port;
     char path[MAX_URL_LENGTH];
     char filename[MAX_URL_LENGTH];
 } URL;

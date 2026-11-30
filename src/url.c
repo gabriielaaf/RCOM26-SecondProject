@@ -2,6 +2,9 @@
 #include <string.h>
 #include <stdio.h>
 
+#include <stdlib.h>
+#include <errno.h>
+
 int parseURL(const char *input, URL *url) {
     // Validate protocol
     if (input == NULL || url == NULL || strncmp(input, "ftp://", 6) != 0) {
@@ -62,8 +65,14 @@ int parseURL(const char *input, URL *url) {
         strcpy(url->password, "anonymous@");
     }
 
-    // Extract host
-    size_t hostLength = slash - start;
+    // Extract host and port
+    const char *portSeparator = memchr(start, ':', slash - start);
+
+    const char *hostEnd = portSeparator != NULL
+                        ? portSeparator
+                        : slash;
+
+    size_t hostLength = hostEnd - start;
 
     if (hostLength == 0 || hostLength >= MAX_URL_LENGTH) {
 
@@ -78,6 +87,31 @@ int parseURL(const char *input, URL *url) {
 
         fprintf(stderr, "Invalid host characters\n");
         return -1;
+    }
+
+    // Extract port
+    url->port = FTP_PORT;
+
+    if (portSeparator != NULL) {
+
+        const char *portStart = portSeparator + 1;
+
+        if (portStart == slash || portStart + strspn(portStart, "0123456789") != slash) {
+
+            fprintf(stderr, "Invalid port\n");
+            return -1;
+        }
+
+        errno = 0;
+        long port = strtol(portStart, NULL, 10);
+
+        if (errno == ERANGE || port < 1 || port > 65535) {
+            
+            fprintf(stderr, "Invalid port\n");
+            return -1;
+        }
+
+        url->port = (int) port;
     }
 
     // Extract path
@@ -103,7 +137,7 @@ int parseURL(const char *input, URL *url) {
     }
 
     if (*filename == '\0' || strcmp(filename, ".") == 0 || strcmp(filename, "..") == 0) {
-        
+
         fprintf(stderr, "Invalid filename\n");
         return -1;
     }
