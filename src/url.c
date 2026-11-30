@@ -1,11 +1,80 @@
 #include "url.h"
+
 #include <string.h>
 #include <stdio.h>
-
 #include <stdlib.h>
 #include <errno.h>
 
+static int hexToInt(char c) {
+
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+
+    return -1;
+}
+
+static int decodeURL(char *text, int isPath) {
+
+    char *read = text;
+    char *write = text;
+
+    while (*read != '\0') {
+
+        if (*read == '%') {
+
+            if (read[1] == '\0' || read[2] == '\0') {
+                return -1;
+            }
+
+            int high = hexToInt(read[1]);
+            int low = hexToInt(read[2]);
+
+            if (high < 0 || low < 0) {
+                return -1;
+            }
+
+            unsigned char decoded = high * 16 + low;
+
+            if (decoded < 32 || decoded == 127) {
+                return -1;
+            }
+
+            if (isPath && decoded == '/') {
+                return -1;
+            }
+
+            *write++ = (char) decoded;
+
+            read += 3;
+
+        } else {
+
+            unsigned char c = (unsigned char) *read;
+
+            if (c < 32 || c == 127) {
+                return -1;
+            }
+
+            *write++ = *read++;
+        }
+    }
+
+    *write = '\0';
+
+    return 0;
+}
+
 int parseURL(const char *input, URL *url) {
+
     // Validate protocol
     if (input == NULL || url == NULL || strncmp(input, "ftp://", 6) != 0) {
 
@@ -59,10 +128,18 @@ int parseURL(const char *input, URL *url) {
         url->password[passwordLength] = '\0';
 
         start = at + 1;
+
     } else {
 
         strcpy(url->user, "anonymous");
         strcpy(url->password, "anonymous@");
+    }
+
+    // Decode credentials
+    if (decodeURL(url->user, 0) != 0 || decodeURL(url->password, 0) != 0) {
+
+        fprintf(stderr, "Invalid encoded credentials\n");
+        return -1;
     }
 
     // Extract host and port
@@ -106,7 +183,7 @@ int parseURL(const char *input, URL *url) {
         long port = strtol(portStart, NULL, 10);
 
         if (errno == ERANGE || port < 1 || port > 65535) {
-            
+
             fprintf(stderr, "Invalid port\n");
             return -1;
         }
@@ -125,12 +202,20 @@ int parseURL(const char *input, URL *url) {
 
     strcpy(url->path, path);
 
+    // Decode file path
+    if (decodeURL(url->path, 1) != 0) {
+
+        fprintf(stderr, "Invalid encoded file path\n");
+        return -1;
+    }
+
     // Extract filename
     const char *filename = strrchr(url->path, '/');
 
     if (filename == NULL) {
 
         filename = url->path;
+
     } else {
 
         filename++;
